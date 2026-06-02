@@ -1,0 +1,19 @@
+services:
+
+  # ── FastAPI Backend ────────────────────────────────────────────────────
+  # MongoDB is hosted on Atlas (cloud) — no local mongo container needed.
+  api:
+    build: .
+    container_name: retinaai_api
+    restart: unless-stopped
+    env_file:
+      - .env                          # reads MONGO_URI (Atlas) from .env
+    environment:
+      UPLOAD_DIR: uploads
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:5173}
+      APP_ENV: ${APP_ENV:-production}
+    volumes:
+      - ./uploads:/app/uploads
+      - ./models:/app/models          # mounts your dr_classifier folder
+    ports:
+      - "8000:8000"
