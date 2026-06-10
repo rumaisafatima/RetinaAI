@@ -55,11 +55,25 @@ class DRClassifier:
             path_obj   = Path(model_path)
 
             if not path_obj.exists():
-                logger.warning(
-                    f"Model not found at '{model_path}'. "
-                    "Falling back to Claude Vision API."
-                )
-                return
+                # Try downloading from HF Hub before falling back
+                hf_repo = os.getenv("HF_MODEL_REPO", "mmrlfyp/RetinaAI-model")
+                hf_token = os.getenv("HF_TOKEN")
+                try:
+                    from huggingface_hub import snapshot_download
+                    logger.info(f"Model not found locally — downloading from HF Hub: {hf_repo}")
+                    snapshot_download(
+                        repo_id=hf_repo,
+                        local_dir=str(path_obj),
+                        token=hf_token,
+                        ignore_patterns=["*.md", "*.txt", ".gitattributes"],
+                    )
+                    logger.info("Model downloaded from HF Hub successfully.")
+                except Exception as hf_err:
+                    logger.warning(
+                        f"HF Hub download failed ({hf_err}). "
+                        "Falling back to Claude Vision API."
+                    )
+                    return
 
             self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
             logger.info(f"Loading DR model on {self.device} …")
