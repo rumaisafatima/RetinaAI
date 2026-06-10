@@ -94,7 +94,7 @@ export default function ArchivePage({ onReport }) {
         <div style={{ position:"absolute", top:-40, right:-40, width:200, height:200, borderRadius:"50%", background:"rgba(255,255,255,.05)" }}/>
         <div style={{ position:"absolute", bottom:-60, right:100, width:140, height:140, borderRadius:"50%", background:"rgba(255,255,255,.04)" }}/>
         <div style={{ position:"relative", display:"flex", alignItems:"center", justifyContent:"space-between" }}>
-          <div>
+          <div style={{ textAlign:"left" }}>
             <div style={{ fontSize:22, fontWeight:800, color:"#fff", letterSpacing:"-0.4px", marginBottom:4 }}>Archived Scans</div>
             <div style={{ fontSize:13, color:"rgba(255,255,255,.75)" }}>
               Scans older than 30 days — {total} records · {user?.hospital_name || "your facility"}

@@ -3,9 +3,7 @@ import { useRouter, useAuth } from "../components/Shell.jsx"
 import { C, DRC, DRBG, DR_STAGE, DR, URGENCY, URG_C, URG_BG } from "../theme.js"
 import { Spinner, DRBadge, UrgencyBadge, Avatar } from "../components/ui.jsx"
 import { Icon } from "../icons.jsx"
-import { api } from "../api.js"
-
-const API = "http://localhost:8000"
+import { api, API } from "../api.js"
 const PER_PAGE = 20
 
 export default function ReportsPage() {
@@ -38,20 +36,38 @@ export default function ReportsPage() {
 
   const exportCSV = async () => {
     setExporting(true)
-    const token = localStorage.getItem("ra_token")
-    const res   = await fetch(`${API}/api/reports/export`, {
-      headers: { Authorization: `Bearer ${token}` }
-    })
-    if (res.ok) {
-      const blob = await res.blob()
-      const url  = URL.createObjectURL(blob)
-      const a    = document.createElement("a")
-      a.href     = url
-      a.download = `RetinaAI_Reports_${new Date().toISOString().slice(0,10)}.csv`
-      a.click()
-      URL.revokeObjectURL(url)
+    try {
+      const token = localStorage.getItem("ra_token")
+      const controller = new AbortController()
+      const timeout = setTimeout(() => controller.abort(), 30000)
+      const res = await fetch(`${API}/api/reports/export`, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: controller.signal,
+      })
+      clearTimeout(timeout)
+      if (res.ok) {
+        const blob = await res.blob()
+        const url  = URL.createObjectURL(blob)
+        const a    = document.createElement("a")
+        a.href     = url
+        a.download = `RetinaAI_Reports_${new Date().toISOString().slice(0,10)}.csv`
+        document.body.appendChild(a)
+        a.click()
+        document.body.removeChild(a)
+        URL.revokeObjectURL(url)
+      } else {
+        const err = await res.json().catch(() => ({}))
+        alert(`Export failed: ${err.detail || res.statusText || "Server error"}`)
+      }
+    } catch (e) {
+      if (e.name === "AbortError") {
+        alert("Export timed out — try again or contact support.")
+      } else {
+        alert(`Export failed: ${e.message}`)
+      }
+    } finally {
+      setExporting(false)
     }
-    setExporting(false)
   }
 
   const totalPages = Math.max(1, Math.ceil(total / PER_PAGE))

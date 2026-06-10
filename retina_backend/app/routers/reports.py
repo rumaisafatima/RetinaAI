@@ -149,17 +149,18 @@ async def export_csv(
     enriched = await _enrich_scans(docs, hospital_id)
 
     output = io.StringIO()
-    writer = csv.DictWriter(output, fieldnames=[
+    fieldnames = [
         "id","patient_name","clinician_name","dr_level","dr_label",
         "confidence","blindness_risk_pct","risk_label",
         "findings","recommendation","lesions","image_quality","classifier","created_at",
-    ])
+    ]
+    writer = csv.DictWriter(output, fieldnames=fieldnames, extrasaction="ignore")
     writer.writeheader()
     for r in enriched:
         writer.writerow({
             **r,
-            "lesions":    "; ".join(r["lesions"]),
-            "confidence": f"{r['confidence']*100:.1f}%",
+            "lesions":    "; ".join(r.get("lesions") or []),
+            "confidence": f"{r.get('confidence', 0)*100:.1f}%",
         })
 
     output.seek(0)

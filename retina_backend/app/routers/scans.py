@@ -148,11 +148,19 @@ async def analyze_scan(
         if heatmap_filename:
             heatmap_path = Path(settings.UPLOAD_DIR) / "heatmaps" / heatmap_filename
             if heatmap_path.exists():
+                ext = Path(heatmap_filename).suffix.lower()
+                heatmap_content_type = {
+                    ".jpg":  "image/jpeg",
+                    ".jpeg": "image/jpeg",
+                    ".png":  "image/png",
+                    ".bmp":  "image/bmp",
+                    ".tiff": "image/tiff",
+                }.get(ext, "image/jpeg")
                 with heatmap_path.open("rb") as hf:
                     gridfs_heatmap_id = await gfs.upload_from_stream(
                         heatmap_filename,
                         hf.read(),
-                        metadata={"patient_id": patient_id, "type": "heatmap", "content_type": "image/png"},
+                        metadata={"patient_id": patient_id, "type": "heatmap", "content_type": heatmap_content_type},
                     )
     finally:
         # ── Clean up local temp files under all conditions (success or error) ──

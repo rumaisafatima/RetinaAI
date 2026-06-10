@@ -542,7 +542,7 @@ export default function LoginPage() {
                         background:"#EDF7F1", border:"1px solid #C6E8D4",
                         display:"flex", alignItems:"center", justifyContent:"center", flexShrink:0,
                       }}>{svg}</div>
-                      <div style={{ fontSize:10.5, fontWeight:700, color:"#111827", lineHeight:1.3, wordBreak:"break-word" }}>{title}</div>
+                      <div style={{ fontSize:9, fontWeight:700, color:"#111827", lineHeight:1.3, whiteSpace:"nowrap" }}>{title}</div>
                       <div style={{ fontSize:9.5, color:"#6B7280", lineHeight:1.5 }}>{desc}</div>
                     </div>
                   ))}

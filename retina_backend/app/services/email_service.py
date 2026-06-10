@@ -304,6 +304,18 @@ async def send_email(
         logger.warning("Resend API key not set — email not sent (add RESEND_API_KEY to .env)")
         return False
 
+    # ── Recipient whitelist ────────────────────────────────────────────────
+    # During development / testing, emails are restricted to a single
+    # authorised address to prevent accidental delivery to real patients.
+    # Remove or expand this list before a full production rollout.
+    ALLOWED_RECIPIENTS = {"mmrlfyp@gmail.com"}
+    if to_email.lower() not in ALLOWED_RECIPIENTS:
+        logger.warning(
+            f"Email blocked — recipient '{to_email}' is not in the allowed list. "
+            f"To permit additional addresses, update ALLOWED_RECIPIENTS in email_service.py."
+        )
+        return False
+
     from_addr = _from_address(hospital_name)
 
     try:

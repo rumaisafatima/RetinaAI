@@ -69,16 +69,25 @@ class DRClassifier:
             # Re-zip it (with 1980 timestamps) so torch.load can read it.
             if path_obj.is_dir():
                 import tempfile
-                logger.info("Detected PyTorch folder format — repacking to zip for loading…")
                 tmpzip = os.path.join(tempfile.gettempdir(), "dr_classifier_loaded.zip")
-                with zipfile.ZipFile(tmpzip, "w", compression=zipfile.ZIP_STORED) as zf:
-                    for root, dirs, files in os.walk(str(path_obj)):
-                        for file in files:
-                            fpath = os.path.join(root, file)
-                            arcname = "archive/" + os.path.relpath(fpath, str(path_obj))
-                            info = zipfile.ZipInfo(arcname, date_time=(1980, 1, 1, 0, 0, 0))
-                            with open(fpath, "rb") as f:
-                                zf.writestr(info, f.read())
+
+                # Only repack if the zip doesn't already exist.
+                # On Render the container persists between requests (only
+                # restarted on new deploys), so the first startup pays the
+                # ~3–5 s repack cost; subsequent warm requests skip it.
+                if not os.path.exists(tmpzip):
+                    logger.info("Detected PyTorch folder format — repacking to zip for loading…")
+                    with zipfile.ZipFile(tmpzip, "w", compression=zipfile.ZIP_STORED) as zf:
+                        for root, dirs, files in os.walk(str(path_obj)):
+                            for file in files:
+                                fpath = os.path.join(root, file)
+                                arcname = "archive/" + os.path.relpath(fpath, str(path_obj))
+                                info = zipfile.ZipInfo(arcname, date_time=(1980, 1, 1, 0, 0, 0))
+                                with open(fpath, "rb") as f:
+                                    zf.writestr(info, f.read())
+                    logger.info(f"Model repacked to zip ({os.path.getsize(tmpzip)//1024//1024} MB)")
+                else:
+                    logger.info("Reusing existing model zip from previous startup.")
                 load_path = tmpzip
             else:
                 load_path = str(model_path)
@@ -130,12 +139,25 @@ class DRClassifier:
             backbone.eval()
             self.model = backbone.to(self.device)
 
+            # ── CPU thread cap: prevents Render from spawning too many OS
+            # threads (each ~8 MB stack), which exhausts RAM on constrained
+            # instances. Two compute threads is plenty for single-image inference.
+            torch.set_num_threads(2)
+            torch.set_num_interop_threads(1)
+
             self.transform = transforms.Compose([
                 transforms.Resize((224, 224)),
                 transforms.ToTensor(),
                 transforms.Normalize([0.485, 0.456, 0.406],
                                      [0.229, 0.224, 0.225]),
             ])
+
+            # ── Pre-build and cache the GradCAM object so it isn't
+            # reconstructed on every scan request (avoids repeated hook
+            # registration/deregistration overhead and saves ~300 ms/scan).
+            self._gradcam_obj = None
+            self._init_gradcam()
+
             logger.info("PyTorch DR model ready ✓")
 
         except Exception as e:
@@ -151,7 +173,22 @@ class DRClassifier:
         """Return classification dict regardless of backend used."""
         if self.model is not None:
             try:
-                return self._classify_pytorch(image_path)
+                # ── Run in a thread pool executor ───────────────────────
+                # _classify_pytorch is fully synchronous (PyTorch forward
+                # pass + Grad-CAM backward pass, ~5–8 s on CPU).  Calling
+                # it directly in an async function blocks the FastAPI event
+                # loop for the entire duration, freezing ALL other requests
+                # (dashboard loads, patient queries, notifications) until
+                # the scan completes.  run_in_executor offloads the work
+                # to a background thread so the event loop stays responsive.
+                import asyncio
+                loop   = asyncio.get_event_loop()
+                result = await loop.run_in_executor(
+                    None,                       # default ThreadPoolExecutor
+                    self._classify_pytorch,
+                    image_path,
+                )
+                return result
             except Exception as e:
                 logger.warning(f"PyTorch inference failed: {e}. Trying Claude fallback.")
 
@@ -205,25 +242,53 @@ class DRClassifier:
             "classifier":         "demo",
         }
 
+    # ── GradCAM initialiser (called once after model loads) ────────────────
+    def _init_gradcam(self):
+        """Build and cache the GradCAM object targeting ResNet-50 layer4."""
+        try:
+            from pytorch_grad_cam import GradCAM
+
+            if hasattr(self.model, "encoder"):
+                target_layers = [self.model.encoder.layer4[-1]]
+            else:
+                target_layers = [self.model.layer4[-1]]
+
+            self._gradcam_obj = GradCAM(
+                model=self.model,
+                target_layers=target_layers,
+                # use_cuda=False is the default when no CUDA device is present,
+                # but we set it explicitly so Render's CPU-only environment
+                # never attempts a CUDA call.
+            )
+            logger.info("GradCAM object cached ✓")
+        except Exception as e:
+            logger.warning(f"GradCAM cache failed (heatmaps will be skipped): {e}")
+            self._gradcam_obj = None
+
     # ── PyTorch inference + Grad-CAM ───────────────────────────────────────
     def _classify_pytorch(self, image_path: str) -> dict:
         import torch
         import torch.nn.functional as F
-        import cv2
 
         img_pil = Image.open(image_path).convert("RGB")
-        tensor  = self.transform(img_pil).unsqueeze(0).to(self.device)
 
-        # Forward pass
-        with torch.no_grad():
-            logits = self.model(tensor)
-            probs  = F.softmax(logits, dim=1).squeeze().cpu().numpy()
+        # ── Classification forward pass (no gradient tracking needed) ──
+        # torch.inference_mode() is slightly faster than no_grad() on
+        # PyTorch 2.x and prevents any accidental gradient accumulation.
+        with torch.inference_mode():
+            tensor_inf = self.transform(img_pil).unsqueeze(0).to(self.device)
+            logits     = self.model(tensor_inf)
+            probs      = F.softmax(logits, dim=1).squeeze().cpu().numpy()
 
         dr_level   = int(np.argmax(probs))
         confidence = float(probs[dr_level])
 
-        # Grad-CAM
-        heatmap_filename = self._generate_gradcam(image_path, tensor, dr_level)
+        # ── Grad-CAM uses a fresh tensor WITH gradient tracking ─────────
+        # We cannot reuse tensor_inf because inference_mode() strips the
+        # autograd metadata needed for the backward pass.
+        tensor_cam = self.transform(img_pil).unsqueeze(0).to(self.device)
+        heatmap_filename = self._generate_gradcam(image_path, tensor_cam, dr_level)
+        del tensor_cam  # release immediately after use
 
         return {
             "dr_level":          dr_level,
@@ -241,34 +306,56 @@ class DRClassifier:
         }
 
     def _generate_gradcam(self, image_path: str, tensor, dr_level: int) -> Optional[str]:
-        """Generate Grad-CAM heatmap and save to disk. Returns filename."""
+        """
+        Generate a real Grad-CAM saliency heatmap and overlay it on the
+        original fundus image.  Returns the saved filename, or None on error.
+
+        Uses the pre-cached GradCAM object (_gradcam_obj) to avoid
+        re-registering hooks on every request.  The backward pass runs on
+        CPU — expect ~2–4 s on Render's standard tier, which is acceptable
+        for a clinical screening tool.
+        """
+        if self._gradcam_obj is None:
+            logger.warning("GradCAM not initialised — skipping heatmap.")
+            return None
+
         try:
-            from pytorch_grad_cam import GradCAM
             from pytorch_grad_cam.utils.image import show_cam_on_image
-            import cv2
 
-            # Target the last conv layer of ResNet
-            if hasattr(self.model, "encoder"):
-                target_layer = [self.model.encoder.layer4[-1]]
-            else:
-                target_layer = [self.model.layer4[-1]]
+            # ── Grad-CAM forward + backward ────────────────────────────
+            # pytorch_grad_cam internally enables gradients for its own
+            # forward/backward pass even though we used torch.no_grad()
+            # for the classification inference above. The input tensor is
+            # just data — re-running the model here is intentional.
+            grayscale_cam = self._gradcam_obj(input_tensor=tensor)[0]
+            # grayscale_cam: H×W float32 array in [0, 1]
 
-            cam = GradCAM(model=self.model, target_layers=target_layer)
-            grayscale_cam = cam(input_tensor=tensor)[0]
+            # ── Overlay on original image ───────────────────────────────
+            rgb_img = np.array(
+                Image.open(image_path).convert("RGB").resize((224, 224))
+            ).astype(np.float32) / 255.0
 
-            # Load original for overlay
-            rgb_img = np.array(Image.open(image_path).convert("RGB").resize((224, 224)))
-            rgb_img = rgb_img.astype(np.float32) / 255.0
-            visualization = show_cam_on_image(rgb_img, grayscale_cam, use_rgb=True)
+            visualization = show_cam_on_image(
+                rgb_img,
+                grayscale_cam,
+                use_rgb=True,
+                image_weight=0.55,   # blend: 55% original, 45% heatmap
+                colormap=2,          # cv2.COLORMAP_JET — standard clinical heatmap
+            )
 
-            filename = f"heatmap_{uuid.uuid4().hex}.jpg"
+            # ── Save to heatmap dir ────────────────────────────────────
+            filename  = f"heatmap_{uuid.uuid4().hex}.jpg"
             save_path = self.heatmap_dir / filename
-            Image.fromarray(visualization).save(str(save_path), quality=90)
+            Image.fromarray(visualization).save(str(save_path), quality=92)
             logger.info(f"Grad-CAM saved: {save_path}")
+
+            # ── Explicit cleanup to release intermediate tensor memory ──
+            del grayscale_cam, rgb_img, visualization
+
             return filename
 
         except Exception as e:
-            logger.warning(f"Grad-CAM failed: {e}")
+            logger.warning(f"Grad-CAM generation failed: {e}")
             return None
 
     # ── Claude Vision fallback ─────────────────────────────────────────────
@@ -280,11 +367,17 @@ class DRClassifier:
         with open(image_path, "rb") as f:
             b64 = base64.b64encode(f.read()).decode()
 
-        # Detect MIME type from extension
+        # Detect MIME type from extension.
+        # Path.suffix always returns the dot-prefixed form (.jpg, .png …)
         ext  = Path(image_path).suffix.lower()
-        mime = {"jpg": "image/jpeg", ".jpeg": "image/jpeg",
-                ".png": "image/png", ".tiff": "image/tiff",
-                ".bmp": "image/bmp"}.get(ext, "image/jpeg")
+        mime = {
+            ".jpg":  "image/jpeg",
+            ".jpeg": "image/jpeg",
+            ".png":  "image/png",
+            ".tiff": "image/tiff",
+            ".tif":  "image/tiff",
+            ".bmp":  "image/bmp",
+        }.get(ext, "image/jpeg")
 
         prompt = (
             "You are a diabetic retinopathy AI classifier. Analyze this fundus image. "

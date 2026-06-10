@@ -20,9 +20,36 @@ settings = get_settings()
 # ── Lifespan ───────────────────────────────────────────────────────────────
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # 1. Connect to MongoDB Atlas
     await connect_db()
+
+    # 2. Ensure upload directories exist (Render ephemeral FS is fine for
+    #    temp files — originals and heatmaps are uploaded to GridFS and
+    #    then the local copies are deleted by the scan router).
     Path(settings.UPLOAD_DIR).mkdir(parents=True, exist_ok=True)
     (Path(settings.UPLOAD_DIR) / "heatmaps").mkdir(parents=True, exist_ok=True)
+
+    # 3. Eagerly load the DR classifier at startup rather than on the first
+    #    scan request.  This ensures:
+    #    a) Render's health-check GET /health passes before any scan is
+    #       attempted (avoiding a 30-second cold-start timeout on first use).
+    #    b) Any missing model file or import error is surfaced immediately
+    #       in the build log, not silently at runtime.
+    #    c) The GradCAM hooks are registered once and cached for all
+    #       subsequent requests (see DRClassifier._init_gradcam).
+    from app.routers.scans import get_classifier
+    try:
+        clf = get_classifier()
+        if clf.model is not None:
+            logger.info("DR classifier loaded at startup — model ready ✓")
+        else:
+            logger.warning(
+                "DR classifier loaded but no PyTorch model found. "
+                "Scans will fall back to Claude Vision API or demo mode."
+            )
+    except Exception as exc:
+        logger.error(f"DR classifier startup failed: {exc}")
+
     logger.info("RetinaAI backend ready.")
     yield
     await close_db()
@@ -45,10 +72,13 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=[
         settings.FRONTEND_ORIGIN,
+        "http://localhost",
+        "http://localhost:80",
         "http://localhost:3000",
         "http://localhost:5173",
         "http://localhost:5174",
         "http://localhost:5175",
+        "http://localhost:8001",
     ],
     allow_credentials=True,
     allow_methods=["*"],
