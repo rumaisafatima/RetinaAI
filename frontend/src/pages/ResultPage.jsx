@@ -3,10 +3,8 @@ import { useRouter, useAuth } from "../components/Shell.jsx"
 import { C, DRC, DR, DR_STAGE, RISK, RISK_LBL } from "../theme.js"
 import { ConfidenceDonut, Alert, Spinner } from "../components/ui.jsx"
 import { Icon } from "../icons.jsx"
-import { api } from "../api.js"
+import { api, API } from "../api.js"
 import BlindnessRiskCard, { BLINDNESS_RISK } from "../components/BlindnessRiskCard.jsx"
-
-const API = "http://localhost:8000"
 
 /* ── Small modal wrapper ─────────────────────────────────── */
 function Modal({ title, onClose, children }) {
