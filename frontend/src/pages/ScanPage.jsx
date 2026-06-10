@@ -3,7 +3,7 @@ import { useRouter, useAuth } from "../components/Shell.jsx"
 import { C } from "../theme.js"
 import { Spinner, Alert } from "../components/ui.jsx"
 import { Icon } from "../icons.jsx"
-import { api } from "../api.js"
+import { api, API } from "../api.js"
 
 const STEPS = [
   "Loading classification model",
@@ -93,12 +93,9 @@ export default function ScanPage({ onResult }) {
     if (res?._error) { setErr(res._error); return }
     if (res?.dr_level === undefined) { setErr("Scan analysis failed. Please try again."); return }
 
-    // heatmap_image_url from backend is a relative GridFS path (/api/scans/gridfs/...)
-    // The gridfs endpoint is public — make it absolute so <img src> resolves correctly
+    // Convert heatmap to authenticated blob URL so <img src> works across domains
     const heatmapUrl = res.heatmap_image_url
-      ? (res.heatmap_image_url.startsWith("http")
-          ? res.heatmap_image_url
-          : `http://localhost:8000${res.heatmap_image_url}`)
+      ? await api.getBlobUrl(res.heatmap_image_url)
       : null
 
     onResult({ ...res, image: img, heatmap_image_url: heatmapUrl, eyeSide })
