@@ -110,17 +110,33 @@ export default function ResultPage({ result: propResult, onViewPatient }) {
 
   useEffect(() => {
     if (propResult) {
-      setResult(propResult)
-      setNotes(propResult.findings_note || "")
-      setValidated(propResult.validated || false)
-      if (propResult.validated) {
-        setValidationData({
-          validated_by: propResult.validated_by_name || "Clinician",
-          validated_at: propResult.validated_at ? new Date(propResult.validated_at).toLocaleDateString() : "—"
+      // Convert raw API image URLs to authenticated blob URLs
+      const processResult = async () => {
+        const imageBlobUrl = propResult.image?.startsWith("blob:")
+          ? propResult.image
+          : await api.getBlobUrl(propResult.original_image_url)
+        const heatmapBlobUrl = propResult.heatmap_image_url
+          ? (propResult.heatmap_image_url.startsWith("blob:")
+              ? propResult.heatmap_image_url
+              : await api.getBlobUrl(propResult.heatmap_image_url))
+          : null
+        setResult({
+          ...propResult,
+          image: imageBlobUrl,
+          heatmap_image_url: heatmapBlobUrl
         })
-      } else {
-        setValidationData(null)
+        setNotes(propResult.findings_note || "")
+        setValidated(propResult.validated || false)
+        if (propResult.validated) {
+          setValidationData({
+            validated_by: propResult.validated_by_name || "Clinician",
+            validated_at: propResult.validated_at ? new Date(propResult.validated_at).toLocaleDateString() : "—"
+          })
+        } else {
+          setValidationData(null)
+        }
       }
+      processResult()
       return
     }
     const params = new URLSearchParams(window.location.search)
