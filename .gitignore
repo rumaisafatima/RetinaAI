@@ -1,18 +1,112 @@
-# Environmental variables
+# ============================================================
+# RetinaAI — root .gitignore
+# ============================================================
+
+# ── Environment & secrets ───────────────────────────────────
 .env
 *.env
+.env.*
+!.env.example
+retina_backend/.env
 
-# Python caching
+# ── Python ──────────────────────────────────────────────────
 __pycache__/
 *.py[cod]
 *$py.class
+*.pyo
+*.pyd
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
 .pytest_cache/
+.mypy_cache/
+.dmypy.json
+dmypy.json
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+.tox/
+.nox/
+.hypothesis/
 
-# Node/React
+# ── Virtual environments ────────────────────────────────────
+venv/
+.venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+
+# ── Jupyter / Colab ─────────────────────────────────────────
+.ipynb_checkpoints/
+*/.ipynb_checkpoints/
+*.log
+profile_default/
+ipython_config.py
+
+# ── Node / React / Vite ─────────────────────────────────────
 node_modules/
 dist/
+.dist/
+.vite/
+frontend/dist/
+*.local
 
-# OS specific files
+# ── ML Artifacts (DO NOT COMMIT) ────────────────────────────
+ml/models/
+ml/outputs/
+ml/dataset/
+ml/checkpoints/
+ml/runs/
+ml/**/__pycache__/
+*.pt
+*.pth
+*.pkl
+*.pickle
+*.h5
+*.hdf5
+*.ckpt
+*.onnx
+*.pb
+wandb/
+mlruns/
+lightning_logs/
+
+# ── Backend uploads & generated files ───────────────────────
+retina_backend/uploads/
+retina_backend/models/
+uploads/
+heatmaps/
+
+# ── Docker ──────────────────────────────────────────────────
+.dockerignore
+
+# ── IDEs & editors ──────────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.project
+.classpath
+*.sublime-workspace
+
+# ── OS ──────────────────────────────────────────────────────
 .DS_Store
 .DS_Store?
 ._*
@@ -20,6 +114,20 @@ dist/
 .Trashes
 ehthumbs.db
 Thumbs.db
+desktop.ini
 
-# Project-specific uploads
-retina_backend/uploads/
+# ── Logs & temp ─────────────────────────────────────────────
+logs/
+*.log
+*.tmp
+*.temp
+tmp/
+temp/
+.cache/
+
+# ── Certificates & keys ─────────────────────────────────────
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
